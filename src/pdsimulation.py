@@ -105,6 +105,8 @@ class PDSimulation:
         ap.add_argument('--mc-niter', type=int, default=5000, help='Number of MCMC steps per run')
         ap.add_argument('--mc-repeats', type=int, default=2, help='Number of MCMC runs')
         ap.add_argument('--mc-thin', type=int, default=10, help='MCMC thinning factor')
+        ap.add_argument('--mc-save-interval', type=int, default=None,
+                        help='Save the MCMC results every n steps within a run; defaults to once per run')
         ap.add_argument('--plot-every', type=int, default=500, help='Create a plot every n iterations')
         ap.add_argument('--result-dir', type=Path, default=Path('.'))
         ap.add_argument('--dont-save', dest='save', action='store_false', default=True)
@@ -205,7 +207,8 @@ class PDSimulation:
     def run(self, npop: int = 80, de_niter: int = 25000, mc_niter: int = 5000,
             mc_thin: int = 10, mc_repeats: int = 2, plot_every: int = 500,
             save: bool = True, restart: bool = False, continue_de: bool = False,
-            continue_de_from_mc: bool = False, tqdm_mininterval: float = 0.1, **ignored) -> None:
+            continue_de_from_mc: bool = False, tqdm_mininterval: float = 0.1,
+            mc_save_interval: Optional[int] = None, **ignored) -> None:
         """Run the whole fit: resolve a starting population, optimize, then sample.
 
         Defaults mirror :meth:`create_argument_parser`, and extra keyword arguments are
@@ -244,7 +247,7 @@ class PDSimulation:
 
             self.sample_mcmc(mc_niter, thin=mc_thin, repeats=mc_repeats,
                              population=population, save=save,
-                             tqdm_mininterval=tqdm_mininterval)
+                             tqdm_mininterval=tqdm_mininterval, save_interval=mc_save_interval)
         except KeyboardInterrupt:
             self.close()
             raise
@@ -285,8 +288,12 @@ class PDSimulation:
 
     def sample_mcmc(self, niter: int, thin: int = 10, repeats: int = 1,
                     population: Optional[ndarray] = None, save: bool = True,
-                    tqdm_mininterval: float = 0.1) -> None:
+                    tqdm_mininterval: float = 0.1, save_interval: Optional[int] = None) -> None:
         """Sample the posterior with emcee, saving after each repeat.
+
+        With `save_interval` set, the results are also saved every `save_interval`
+        iterations within a repeat, so a run that dies partway through a long repeat
+        still leaves its samples behind. The default saves only after each repeat.
 
         Only the first repeat is given `population`: afterwards the sampler continues from
         its own chain state, and re-seeding it would throw away the burn-in.
@@ -295,6 +302,5 @@ class PDSimulation:
             self.lpf.sample_mcmc(niter=niter, thin=thin, repeats=1,
                                  population=(population if i == 0 else None),
                                  pool=self.pool, lnpost=_lnposterior,
-                                 tqdm_mininterval=tqdm_mininterval)
-            if save:
-                self.lpf.save(self.result_dir)
+                                 tqdm_mininterval=tqdm_mininterval, save=save,
+                                 save_interval=save_interval, save_path=self.result_dir)

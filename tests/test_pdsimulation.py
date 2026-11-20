@@ -42,6 +42,7 @@ class StubLPF:
         self.de = None
         self.sampler = None
         self.calls = []
+        self.save_intervals = []
         self.optimize_raises = False
         self.figure = None
 
@@ -60,8 +61,11 @@ class StubLPF:
         return self.figure
 
     def sample_mcmc(self, niter=500, thin=5, repeats=1, population=None, pool=None,
-                    lnpost=None, **kwargs):
+                    lnpost=None, save=False, save_interval=None, save_path=None, **kwargs):
         self.calls.append(('sample', niter, thin, repeats, self.name))
+        self.save_intervals.append(save_interval)
+        if save:
+            self.save(save_path)
 
     def save(self, save_path='.'):
         Path(save_path).joinpath(f'{self.name}.nc').touch()
@@ -191,6 +195,12 @@ def test_sampling_can_skip_saving(sim, tmp_path):
     sim.sample_mcmc(niter=10, thin=2, repeats=1, save=False)
 
     assert not (tmp_path / 'stub.nc').exists()
+
+
+def test_sampling_passes_the_save_interval_on(sim):
+    sim.sample_mcmc(niter=10, thin=2, repeats=2, save_interval=4)
+
+    assert sim.lpf.save_intervals == [4, 4]
 
 
 def test_only_the_first_repeat_gets_the_starting_population(sim):

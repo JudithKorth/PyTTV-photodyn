@@ -9,7 +9,9 @@ The class ingests the data, defines the fit parameters and priors, maps the flat
 parameter vector onto the physical quantities the N-body engine expects, scores the
 resulting model against the data, and drives the optimisation and MCMC sampling.
 """
+import os
 import signal
+import tempfile
 import threading
 
 from pathlib import Path
@@ -1343,7 +1345,8 @@ class PhotoDynamicalLPF(BaseLPF):
 
     def sample_mcmc(self, niter: int = 500, thin: int = 5, repeats: int = 1, population=None,
                     label='MCMC sampling', reset=True, leave=True, use_tqdm: bool = True, pool=None, lnpost=None,
-                    tqdm_mininterval: float = 0.1):
+                    tqdm_mininterval: float = 0.1, save: bool = False, save_interval: Optional[int] = None,
+                    save_path: Union[Path, str, None] = None):
         """Sample the posterior with the emcee affine-invariant ensemble sampler.
 
         Creates an :class:`emcee.EnsembleSampler` on the first call, seeding it from
@@ -1378,15 +1381,30 @@ class PhotoDynamicalLPF(BaseLPF):
             Minimum time between progress-bar updates, in seconds. Raise it (to
             minutes) when the output goes to a log file rather than a terminal;
             see :meth:`optimize_global` for why the throttle is time-based.
+        save : bool, optional
+            If ``True``, save the results with :meth:`save` every ``save_interval``
+            iterations and at the end of each repeat.
+        save_interval : int, optional
+            Number of iterations between saves within a repeat. Defaults to ``niter``,
+            which saves only at the end of each repeat (no checkpointing). Counted in
+            sampler iterations, like ``niter``, not in thinned samples.
+        save_path : pathlib.Path or str, optional
+            Directory to save into; defaults to ``result_dir``.
 
         Raises
         ------
         ValueError
-            If no initial population is available from any source.
+            If no initial population is available from any source, or if
+            ``save_interval`` is smaller than one.
         """
 
         if self.with_photometry and self._lnlikelihood_models == []:
             raise ValueError('Need to set the GP hyperparameters first')
+
+        save_interval = niter if save_interval is None else int(save_interval)
+        if save_interval < 1:
+            raise ValueError('save_interval must be at least one iteration.')
+        save_path = Path(save_path) if save_path is not None else self.result_dir
 
         _restore_sigint_handler()
         lnpost = lnpost or self.lnposterior
@@ -1407,14 +1425,35 @@ class PhotoDynamicalLPF(BaseLPF):
         for i in tqdm(range(repeats), desc='MCMC sampling', disable=(not use_tqdm)):
             if reset or i > 0:
                 self.sampler.reset()
-            for _ in tqdm(self.sampler.sample(pop0, iterations=niter, thin=thin), total=niter,
-                          desc='Run {:d}/{:d}'.format(i + 1, repeats), leave=False, disable=(not use_tqdm),
-                          mininterval=tqdm_mininterval):
+            for iteration, _ in enumerate(tqdm(self.sampler.sample(pop0, iterations=niter, thin=thin),
+                                               total=niter, desc='Run {:d}/{:d}'.format(i + 1, repeats),
+                                               leave=False, disable=(not use_tqdm),
+                                               mininterval=tqdm_mininterval), start=1):
                 # Re-assert per iteration: a REBOUND integration run in this process
                 # anywhere along the way takes SIGINT back (see optimize_global).
                 _restore_sigint_handler()
+                # The end-of-repeat save below covers the last iteration.
+                if save and iteration % save_interval == 0 and iteration < niter:
+                    self._save_checkpoint(save_path)
 
+            if save:
+                self._save_checkpoint(save_path)
             pop0 = self.sampler.chain[:, -1, :].copy()
+
+    def _save_checkpoint(self, save_path: Path) -> None:
+        """Save the current optimiser and sampler state into ``save_path``.
+
+        Called from inside the sampling loop, so the files it writes replace the
+        previous checkpoint of the same run. The new files are written into a temporary
+        directory and then moved over the old ones, so a job killed mid-write leaves the
+        previous checkpoint intact rather than a truncated file. The temporary directory
+        sits inside ``save_path`` because a rename is atomic only within a filesystem.
+        """
+        save_path = Path(save_path)
+        with tempfile.TemporaryDirectory(dir=save_path, prefix=f'.{self.name}-') as tmp_dir:
+            self.save(tmp_dir)
+            for file in sorted(Path(tmp_dir).iterdir()):
+                os.replace(file, save_path / file.name)
 
     def plot_folded(self, pv, ipl, ax=None, figsize=None, bwidth=None, pmax=0.25, roffset=0.01):
         """Plot the phase-folded transit of one planet with the model and residuals.
