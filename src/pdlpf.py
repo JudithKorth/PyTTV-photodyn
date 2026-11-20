@@ -1506,7 +1506,8 @@ class PhotoDynamicalLPF(BaseLPF):
         plt.setp(ax, xlim=(-0.2, 0.2), xlabel='Time - T$_c$ [d]', ylabel='Normalized Flux')
         return fig
 
-    def plot_ttvs_within_range(self, pvp, ipl: int, tstart: float, tend: float, figsize=None, planets=None, ax=None):
+    def plot_ttvs_within_range(self, pvp, ipl: int, tstart: float, tend: float, figsize=None, planets=None, ax=None,
+                               tref: float | None = None):
         """Plot the transit-timing variations of one planet over a time range.
 
         For each parameter vector in ``pvp`` the transit times of planet ``ipl``
@@ -1528,6 +1529,11 @@ class PhotoDynamicalLPF(BaseLPF):
             Figure size.
         planets : iterable of int, optional
             Subset of planets to include when building the system.
+        ax : matplotlib.axes.Axes, optional
+            Axes to plot into. A new figure is created if not given.
+        tref : float, optional
+            Time offset subtracted from the x axis. Defaults to the floor of the
+            first transit time.
 
         Returns
         -------
@@ -1562,7 +1568,7 @@ class PhotoDynamicalLPF(BaseLPF):
             ttvs[i] = 24 * 60 * (times[i] - poly1d(polyfit(all_epochs, times[i], 1))(all_epochs))
 
         ttvp = percentile(ttvs, [50, 16, 84], axis=0)
-        tref = floor(times.min())
+        tref = floor(times.min()) if tref is None else tref
 
         if ax is None:
             fig, ax = plt.subplots(figsize=figsize, constrained_layout=True)
